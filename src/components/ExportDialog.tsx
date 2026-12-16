@@ -5,6 +5,7 @@ import * as A from "../actions";
 import { audioFormats, exportFrame, exportSupported, runExport, videoFormats, type ExportProgress } from "../engine/exporter";
 import { downloadBlob, fmtBytes, fmtShort } from "../lib/util";
 import { projectDuration } from "../lib/defaults";
+import { isDesktop, transcodeRecording } from "../native";
 import { Btn, Check, Modal, NumField, Row, Select, TextField } from "./ui";
 
 const HEIGHTS = [
@@ -51,6 +52,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const [batch, setBatch] = useState<number[]>([]);
   const [imgType, setImgType] = useState<"image/png" | "image/jpeg">("image/png");
   const [running, setRunning] = useState(false);
+  const [encoding, setEncoding] = useState(false);
   const [prog, setProg] = useState<ExportProgress | null>(null);
   const [label, setLabel] = useState("");
   const cancel = useRef({ value: false });
@@ -116,13 +118,40 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           },
           cancel: cancel.current,
         });
-        downloadBlob(blob, `${fnameBase}.${f.ext}`);
-        A.toast(`Arquivo gerado: ${fnameBase}.${f.ext} (${fmtBytes(blob.size)})`, "ok");
+        if (isDesktop()) {
+          setLabel("Enviando o vídeo ao FFmpeg…");
+          setEncoding(false);
+          const output = await transcodeRecording(
+            blob,
+            {
+              mode,
+              format: f.ext,
+              suggestedName: `${fnameBase}.${f.ext}`,
+              width: d.w,
+              height: d.h,
+              fps,
+              bitrate: vb,
+              audioBitrate: abps,
+            },
+            (p, isEncoding) => {
+              setEncoding(isEncoding);
+              setLabel(isEncoding ? "Codificando com FFmpeg…" : "Enviando dados para o FFmpeg…");
+              setProg({ progress: p, elapsed: 0, bytes: Math.round(blob.size * p), estimated: blob.size });
+            },
+            () => cancel.current.value,
+          );
+          if (output) A.toast(`Arquivo exportado pelo FFmpeg: ${output}`, "ok");
+          else A.toast("Exportação cancelada na janela de salvamento.", "info");
+        } else {
+          downloadBlob(blob, `${fnameBase}.${f.ext}`);
+          A.toast(`Arquivo gerado: ${fnameBase}.${f.ext} (${fmtBytes(blob.size)})`, "ok");
+        }
       }
     } catch (e) {
       A.toast((e as Error).message, (e as Error).message.includes("cancelada") ? "info" : "error");
     } finally {
       setRunning(false);
+      setEncoding(false);
       setProg(null);
       setLabel("");
     }
@@ -277,7 +306,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
             )}
           </div>
           <p className="text-[10.5px] leading-snug text-mut">
-            A renderização é feita em tempo real a partir da Timeline (mesmo motor da pré-visualização), com áudio mixado e sincronizado. Mantenha esta aba visível durante a exportação. A taxa real é limitada à taxa de atualização do monitor. Os arquivos WebM/MP4 gerados pelo navegador podem não informar a duração em alguns players.
+            A Timeline compõe a imagem e o áudio pelo motor de pré-visualização. No aplicativo Windows, o Rust transfere a gravação em blocos e o FFmpeg faz a codificação final no formato escolhido. Mantenha o Gula Cut aberto até o término.
           </p>
         </div>
 
@@ -303,8 +332,8 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           )}
           <div className="mt-auto flex gap-2">
             {running ? (
-              <Btn variant="danger" className="flex-1 py-2" onClick={() => (cancel.current.value = true)}>
-                <X size={15} /> Cancelar
+              <Btn variant="danger" className="flex-1 py-2" disabled={encoding} onClick={() => (cancel.current.value = true)}>
+                <X size={15} /> {encoding ? "Codificando…" : "Cancelar"}
               </Btn>
             ) : (
               <Btn variant="primary" className="flex-1 py-2 text-[13px]" onClick={start_} disabled={mode === "video" && noVideoFormats}>

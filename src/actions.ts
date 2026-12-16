@@ -21,6 +21,7 @@ import { decodePeaks, detectScenes, kindOf, peakGain, probe, silenceRanges } fro
 import { analyseFrame, parseCube } from "./engine/grade";
 import { parseSubs, toSrt } from "./lib/srt";
 import { defaultText, defaultShape } from "./lib/defaults";
+import { isDesktop, nativeAssetUrl, persistImportedMedia, savePortableProject, openPortableProject, probeNativeMedia } from "./native";
 
 // ---------------------------------------------------------------- feedback
 export function toast(msg: string, kind: "info" | "error" | "ok" = "info") {
@@ -800,24 +801,30 @@ async function addMediaFile(file: File): Promise<MediaItem | null> {
   const missing = s.media.find((m) => m.missing && m.name === file.name && m.kind === kind);
   try {
     const pr = await probe(file);
+    const nativePath = await persistImportedMedia(file);
+    const nativeInfo = nativePath ? await probeNativeMedia(nativePath).catch(() => null) : null;
+    const probedDuration = nativeInfo?.duration && nativeInfo.duration > 0 ? nativeInfo.duration : pr.duration;
+    const probedWidth = nativeInfo?.width && nativeInfo.width > 0 ? nativeInfo.width : pr.width;
+    const probedHeight = nativeInfo?.height && nativeInfo.height > 0 ? nativeInfo.height : pr.height;
     let item: MediaItem;
     if (missing) {
-      item = { ...missing, url: pr.url, file, duration: pr.duration, width: pr.width, height: pr.height, thumb: pr.thumb ?? missing.thumb, size: file.size, missing: false };
+      item = { ...missing, url: pr.url, file, nativePath: nativePath ?? missing.nativePath, duration: probedDuration, width: probedWidth, height: probedHeight, thumb: pr.thumb ?? missing.thumb, size: file.size, missing: false };
       setState((st) => ({ media: st.media.map((m) => (m.id === missing.id ? item : m)) }));
     } else {
       item = {
         id: uid(),
         name: file.name,
         kind: pr.kind,
-        duration: pr.duration,
-        width: pr.width,
-        height: pr.height,
+        duration: probedDuration,
+        width: probedWidth,
+        height: probedHeight,
         size: file.size,
         favorite: false,
         tag: "",
         folder: "",
         thumb: pr.thumb,
         url: pr.url,
+        nativePath,
         file,
       };
       setState((st) => ({ media: [...st.media, item] }));
@@ -845,6 +852,7 @@ export async function importFiles(files: File[]) {
       const e = (f.name.split(".").pop() || "").toLowerCase();
       if (e === "srt" || e === "vtt") await importSubtitles(f);
       else if (e === "cube") await importLut(f);
+      else if (e === "gcpkg") toast("Use Arquivo > Abrir projeto para abrir um pacote portátil .gcpkg.", "info");
       else if (e === "gcp" || e === "cfp" || (e === "json" && (f.name.toLowerCase().includes("gulacut") || f.name.toLowerCase().includes("clipforge")))) await openProjectFile(f);
       else {
         const wasMissing = getState().media.some((m) => m.missing && m.name === f.name);
@@ -906,7 +914,7 @@ export async function replaceMedia(id: string, file: File) {
     if (kind !== old.kind) return toast("O novo arquivo precisa ser do mesmo tipo da mídia original.", "error");
     const pr = await probe(file);
     if (old.url) URL.revokeObjectURL(old.url);
-    updateMedia(id, { url: pr.url, file, duration: pr.duration, width: pr.width, height: pr.height, thumb: pr.thumb ?? old.thumb, size: file.size, name: file.name, missing: false, peaks: undefined });
+    updateMedia(id, { url: pr.url, file, duration: probedDuration, width: probedWidth, height: probedHeight, thumb: pr.thumb ?? old.thumb, size: file.size, name: file.name, missing: false, peaks: undefined });
     if (kind !== "image") void decodePeaks(file).then((peaks) => peaks && updateMedia(id, { peaks }));
     toast(`Mídia substituída por ${file.name}.`, "ok");
   } catch (e) {
@@ -981,6 +989,8 @@ export function serialize(): string {
     tag: m.tag,
     folder: m.folder,
     thumb: m.thumb,
+    nativePath: m.nativePath,
+    missing: m.missing,
   }));
   return JSON.stringify({ format: FORMAT, version: 1, savedAt: Date.now(), project: s.project, media });
 }
@@ -1000,7 +1010,9 @@ export function loadProjectJson(json: string, fileName = "") {
   const cur = getState().media;
   const media: MediaItem[] = ((data.media || []) as MediaItem[]).map((m) => {
     const live = cur.find((c) => c.url && (c.id === m.id || (c.name === m.name && c.size === m.size)));
-    if (live) return { ...m, id: live.id, url: live.url, file: live.file, peaks: live.peaks, thumb: live.thumb, missing: false };
+    if (live) return { ...m, id: live.id, url: live.url, nativePath: live.nativePath ?? m.nativePath, file: live.file, peaks: live.peaks, thumb: live.thumb, missing: false };
+    const nativeUrl = isDesktop() ? nativeAssetUrl(m.nativePath) : undefined;
+    if (nativeUrl && m.nativePath) return { ...m, url: nativeUrl, nativePath: m.nativePath, missing: false };
     return { ...m, missing: true };
   });
   // remap ids if reused
@@ -1053,8 +1065,18 @@ export function getVersions(): Version[] {
 export async function saveProject(asNew = false) {
   const s = getState();
   const json = serialize();
-  const name = `${s.project.name.replace(/[\\/:*?"<>|]/g, "_")}.gcp`;
+  const safeName = s.project.name.replace(/[\\/:*?"<>|]/g, "_");
+  const name = `${safeName}.gcp`;
   try {
+    if (isDesktop()) {
+      const existingPath = !asNew && s.fileName.toLowerCase().endsWith(".gcpkg") ? s.fileName : undefined;
+      const path = await savePortableProject(json, safeName, existingPath);
+      if (!path) return;
+      setState({ fileName: path, dirty: false });
+      pushVersion(asNew ? "Salvar como pacote portátil" : "Salvar pacote portátil");
+      toast("Projeto portátil salvo com as mídias incluídas.", "ok");
+      return;
+    }
     const w = window as SaveWindow;
     if (w.showSaveFilePicker) {
       if (asNew || !fileHandle) {
@@ -1072,6 +1094,18 @@ export async function saveProject(asNew = false) {
     toast("Projeto salvo.", "ok");
   } catch (e) {
     if ((e as Error).name !== "AbortError") toast(`Erro ao salvar: ${(e as Error).message}`, "error");
+  }
+}
+
+export async function openProjectBundle() {
+  try {
+    const opened = await openPortableProject();
+    if (!opened) return;
+    loadProjectJson(opened.json, opened.path);
+    fileHandle = null;
+    toast(`Projeto "${getState().project.name}" aberto.`, "ok");
+  } catch (e) {
+    toast(`Não foi possível abrir o pacote: ${(e as Error).message}`, "error");
   }
 }
 

@@ -20,6 +20,10 @@ export interface MediaItem {
   missing?: boolean;
   /** runtime only */
   url?: string;
+  /** Persisted local source path, available in the Windows desktop app. */
+  nativePath?: string;
+  /** Internal path inside a portable .gcpkg bundle. */
+  bundlePath?: string;
   file?: File;
   peaks?: Float32Array;
 }

@@ -72,7 +72,7 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
 }
 
 const STEPS = [
-  { t: "Bem-vindo ao Gula Cut", d: "Um editor de vídeo que roda direto no navegador: a Timeline controla a pré-visualização e a exportação. Este rápido tour mostra o essencial." },
+  { t: "Bem-vindo ao Gula Cut", d: "Um editor de vídeo desktop: a Timeline controla a pré-visualização e a exportação dentro do Gula Cut. Este rápido tour mostra o essencial." },
   { t: "1. Importe suas mídias", d: "Use o botão Importar (Ctrl+I) ou arraste vídeos, imagens, áudios, legendas .srt e LUTs .cube para a janela. Dê duplo clique em uma mídia para colocá-la na Timeline." },
   { t: "2. Edite na Timeline", d: "Arraste clipes para movê-los, puxe as bordas para aparar, S divide no cursor, Delete exclui, Shift+Delete faz Ripple Delete. O snap magnético alinha bordas, marcadores e cursor." },
   { t: "3. Efeitos, cor e transições", d: "Aplique efeitos e transições pelos painéis à esquerda (ou arrastando sobre o clipe). Ajuste cores, curvas e LUTs na aba Cor. Use ◆ nos controles para animar com keyframes." },

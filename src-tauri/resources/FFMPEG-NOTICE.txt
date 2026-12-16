@@ -1,0 +1,14 @@
+Gula Cut - FFmpeg runtime notice
+
+The Windows FFmpeg and FFprobe binaries are downloaded by the Windows build workflow
+from the latest LGPL Windows x64 static release published by FFmpeg-Builds.
+The build workflow verifies the archive SHA-256 against checksums.sha256 before use.
+https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases
+
+FFmpeg project: https://ffmpeg.org/
+License information: https://ffmpeg.org/legal.html
+
+The executables are launched as separate processes by the Gula Cut Rust backend;
+they are not linked into the Gula Cut executable. Review the exact package license
+and applicable source obligations before redistributing modified builds. Keep this
+notice and upstream license/source information with distributed copies.

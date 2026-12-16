@@ -3,6 +3,7 @@ import { getState, setState } from "./store";
 import * as A from "./actions";
 import { pickFiles } from "./lib/pick";
 import { ACCEPT } from "./engine/media";
+import { isDesktop } from "./native";
 
 export interface Cmd {
   id: string;
@@ -55,7 +56,7 @@ export const COMMANDS: Cmd[] = [
     label: "Abrir projeto…",
     cat: "Arquivo",
     def: "Ctrl+O",
-    run: () => pickFiles(".gcp,.cfp,.json", false, (f) => A.confirmDiscard() && void A.openProjectFile(f[0])),
+    run: () => A.confirmDiscard() && (isDesktop() ? void A.openProjectBundle() : pickFiles(".gcp,.cfp,.json", false, (f) => void A.openProjectFile(f[0]))),
   },
   { id: "import", label: "Importar mídia…", cat: "Arquivo", def: "Ctrl+I", run: () => pickFiles(ACCEPT, true, (f) => void A.importFiles(f)) },
   { id: "export", label: "Exportar…", cat: "Arquivo", def: "Ctrl+E", run: () => A.openDialog("export") },
