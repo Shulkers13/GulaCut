@@ -33,10 +33,10 @@ npm run tauri:dev
 Para gerar o instalador localmente (as duas formas abaixo são aceitas):
 
 ```powershell
-# Forma recomendada
+# O comando prepara/verifica FFmpeg antes de iniciar o Tauri
 npm run tauri:build
 
-# Ou, compatível com o comando `npm run tauri build`
+# Também funciona e passa pelo mesmo preflight
 npm run tauri build
 ```
 
@@ -59,7 +59,7 @@ O instalador NSIS estará em `src-tauri/target/release/bundle/nsis/`. O workflow
 4. Ao terminar com sucesso, baixe `Gula-Cut-Windows-x64` em Artifacts.
 5. Para publicar uma Release, crie e envie uma tag, por exemplo `v0.1.1`.
 
-O workflow baixa FFmpeg/FFprobe durante a compilação; os binários não precisam ser adicionados manualmente ao Git. Antes de compilar, o CI também cria um vídeo de teste, codifica MP4 com áudio e verifica o resultado com FFprobe. A compilação real do Windows e os testes Rust serão executados pelo GitHub Actions após o push; este ambiente de edição não possui Rust/Cargo nem Windows para executar esse build localmente.
+O workflow executa `npm run setup:ffmpeg` e verifica explicitamente os três arquivos em `src-tauri/resources/` antes de chamar o Tauri. O próprio comando `npm run tauri:build` também passa por `scripts/run-tauri.mjs`, que detecta a ausência dos binários, executa o download no Windows e interrompe o build com uma mensagem clara se eles continuarem ausentes. Os binários não precisam ser adicionados manualmente ao Git. Antes de compilar, o CI cria um vídeo de teste, codifica MP4 com áudio e verifica o resultado com FFprobe. A compilação real do Windows e os testes Rust são executados pelo GitHub Actions após o push.
 
 ## Projetos
 

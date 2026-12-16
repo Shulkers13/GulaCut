@@ -1,47 +1,94 @@
 $ErrorActionPreference = 'Stop'
-$resourceDir = Join-Path $PSScriptRoot '..\src-tauri\resources'
-$resourceDir = [System.IO.Path]::GetFullPath($resourceDir)
-New-Item -ItemType Directory -Force -Path $resourceDir | Out-Null
 
-Write-Host 'Consultando os builds LGPL do FFmpeg para Windows x64...'
-$release = Invoke-RestMethod -Uri 'https://api.github.com/repos/FFmpeg-Builds/FFmpeg-Builds/releases/tags/latest' -Headers @{ 'User-Agent' = 'Gula-Cut-build' }
-$asset = $release.assets | Where-Object { $_.name -match 'win64-lgpl.*\.zip$' -and $_.name -notmatch 'shared|dev' } | Select-Object -First 1
+# Resolve paths from this script, never from the caller's current directory.
+$repoRoot = Split-Path -Parent $PSScriptRoot
+$resourceDir = Join-Path $repoRoot 'src-tauri\resources'
+New-Item -ItemType Directory -Force -Path $resourceDir | Out-Null
+$ffmpegPath = Join-Path $resourceDir 'ffmpeg.exe'
+$ffprobePath = Join-Path $resourceDir 'ffprobe.exe'
+$noticePath = Join-Path $resourceDir 'FFMPEG-NOTICE.txt'
+
+Write-Host "Gula Cut repository: $repoRoot"
+Write-Host "FFmpeg destination: $resourceDir"
+
+# Avoid downloading the 170+ MiB archive again when the files are already ready.
+$existingReady = (Test-Path $ffmpegPath) -and (Test-Path $ffprobePath)
+if ($existingReady) {
+    $ffmpegInfo = Get-Item $ffmpegPath
+    $ffprobeInfo = Get-Item $ffprobePath
+    if ($ffmpegInfo.Length -gt 1MB -and $ffprobeInfo.Length -gt 1MB) {
+        if (-not (Test-Path $noticePath)) {
+            Set-Content -Path $noticePath -Encoding UTF8 -Value 'FFmpeg LGPL runtime. See https://ffmpeg.org/legal.html and the FFmpeg-Builds project for license details.'
+        }
+        Write-Host 'FFmpeg and FFprobe já existem e têm tamanho válido. Download ignorado.'
+        Write-Host "ffmpeg.exe: $($ffmpegInfo.Length) bytes"
+        Write-Host "ffprobe.exe: $($ffprobeInfo.Length) bytes"
+        exit 0
+    }
+}
+
+$headers = @{ 'User-Agent' = 'Gula-Cut-GitHub-Actions' }
+$releaseApi = 'https://api.github.com/repos/FFmpeg-Builds/FFmpeg-Builds/releases/tags/latest'
+Write-Host "Consultando release LGPL em $releaseApi"
+$release = Invoke-RestMethod -Uri $releaseApi -Headers $headers -Method Get
+
+# Prefer the stable alias asset; fall back to the latest non-shared x64 LGPL archive.
+$asset = $release.assets | Where-Object { $_.name -eq 'ffmpeg-master-latest-win64-lgpl.zip' } | Select-Object -First 1
+if (-not $asset) {
+    $asset = $release.assets |
+        Where-Object { $_.name -match 'win64-lgpl.*\.zip$' -and $_.name -notmatch 'shared|dev' } |
+        Select-Object -First 1
+}
 $checksumsAsset = $release.assets | Where-Object { $_.name -eq 'checksums.sha256' } | Select-Object -First 1
-if (-not $asset) { throw 'Não foi encontrado um pacote FFmpeg win64 LGPL estático no release mais recente do FFmpeg-Builds.' }
-if (-not $checksumsAsset) { throw 'O release não publicou checksums.sha256; não é seguro baixar o runtime sem validar sua integridade.' }
+if (-not $asset) { throw 'O release latest não contém um pacote Windows x64 LGPL estático.' }
+if (-not $checksumsAsset) { throw 'O release não publicou checksums.sha256; não será usado um binário sem validação SHA-256.' }
 
 $tempBase = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { $env:TEMP }
+if (-not $tempBase) { $tempBase = [System.IO.Path]::GetTempPath() }
 $tempRoot = Join-Path $tempBase 'gula-cut-ffmpeg'
+$extractPath = Join-Path $tempRoot 'extract'
 New-Item -ItemType Directory -Force -Path $tempRoot | Out-Null
 $archivePath = Join-Path $tempRoot $asset.name
 $checksumPath = Join-Path $tempRoot 'checksums.sha256'
-$extractPath = Join-Path $tempRoot 'extract'
 
-Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $archivePath
-Invoke-WebRequest -Uri $checksumsAsset.browser_download_url -OutFile $checksumPath
-$checksumLine = Get-Content $checksumPath | Where-Object { $_ -match [regex]::Escape($asset.name) } | Select-Object -First 1
+Write-Host "Baixando $($asset.name)"
+Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $archivePath -Headers $headers
+Invoke-WebRequest -Uri $checksumsAsset.browser_download_url -OutFile $checksumPath -Headers $headers
+
+$checksumLine = Get-Content $checksumPath | Where-Object {
+    $_ -match [regex]::Escape($asset.name)
+} | Select-Object -First 1
 if (-not $checksumLine) {
-    throw "Não foi possível localizar o SHA-256 de $($asset.name) no arquivo de checksums."
+    throw "Não foi encontrado o SHA-256 de $($asset.name) em checksums.sha256."
 }
 $checksumMatch = [regex]::Match($checksumLine, '^\s*([A-Fa-f0-9]{64})\s+\*?')
-if (-not $checksumMatch.Success) {
-    throw "A linha de checksum de $($asset.name) está em formato inválido."
-}
+if (-not $checksumMatch.Success) { throw "Checksum inválido para $($asset.name): $checksumLine" }
 $expectedHash = $checksumMatch.Groups[1].Value.ToLowerInvariant()
 $actualHash = (Get-FileHash -Path $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
 if ($actualHash -ne $expectedHash) {
     throw "Falha na verificação SHA-256 do FFmpeg. Esperado: $expectedHash; recebido: $actualHash"
 }
-Write-Host "SHA-256 do pacote FFmpeg validado: $actualHash"
+Write-Host "SHA-256 validado: $actualHash"
 
 if (Test-Path $extractPath) { Remove-Item $extractPath -Recurse -Force }
+New-Item -ItemType Directory -Force -Path $extractPath | Out-Null
 Expand-Archive -Path $archivePath -DestinationPath $extractPath -Force
 
-$ffmpeg = Get-ChildItem -Path $extractPath -Recurse -Filter 'ffmpeg.exe' | Where-Object { $_.FullName -match '[\\/]bin[\\/]ffmpeg\.exe$' } | Select-Object -First 1
-$ffprobe = Get-ChildItem -Path $extractPath -Recurse -Filter 'ffprobe.exe' | Where-Object { $_.FullName -match '[\\/]bin[\\/]ffprobe\.exe$' } | Select-Object -First 1
-if (-not $ffmpeg -or -not $ffprobe) { throw 'O pacote baixado não contém ffmpeg.exe e ffprobe.exe.' }
-Copy-Item $ffmpeg.FullName (Join-Path $resourceDir 'ffmpeg.exe') -Force
-Copy-Item $ffprobe.FullName (Join-Path $resourceDir 'ffprobe.exe') -Force
+$ffmpeg = Get-ChildItem -Path $extractPath -Recurse -File -Filter 'ffmpeg.exe' |
+    Where-Object { $_.Directory.Name -ieq 'bin' } | Select-Object -First 1
+$ffprobe = Get-ChildItem -Path $extractPath -Recurse -File -Filter 'ffprobe.exe' |
+    Where-Object { $_.Directory.Name -ieq 'bin' } | Select-Object -First 1
+if (-not $ffmpeg -or -not $ffprobe) {
+    throw "O ZIP baixado não contém bin\ffmpeg.exe e bin\ffprobe.exe. Pasta extraída: $extractPath"
+}
+
+Copy-Item -LiteralPath $ffmpeg.FullName -Destination $ffmpegPath -Force
+Copy-Item -LiteralPath $ffprobe.FullName -Destination $ffprobePath -Force
+
+foreach ($path in @($ffmpegPath, $ffprobePath)) {
+    if (-not (Test-Path $path)) { throw "O binário não foi copiado para o caminho exigido pelo Tauri: $path" }
+    if ((Get-Item $path).Length -le 1MB) { throw "O binário baixado parece incompleto: $path" }
+}
 
 $notice = @"
 Gula Cut - FFmpeg runtime notice
@@ -54,10 +101,17 @@ Build project: https://github.com/FFmpeg-Builds/FFmpeg-Builds
 FFmpeg project: https://ffmpeg.org/
 License information: https://ffmpeg.org/legal.html
 
-The selected package is an LGPL build. The FFmpeg executable is launched as a
-separate process by Gula Cut and is not linked into the Gula Cut Rust executable.
-Review the exact package license and corresponding FFmpeg source obligations before
-redistributing the application. Keep this notice with distributed copies.
+The selected package is an LGPL build. FFmpeg is launched as a separate process
+by Gula Cut. Review the exact package license and corresponding source obligations
+before redistributing the application. Keep this notice with distributed copies.
 "@
-Set-Content -Path (Join-Path $resourceDir 'FFMPEG-NOTICE.txt') -Value $notice -Encoding UTF8
-Write-Host "FFmpeg preparado e verificado: $($asset.name)"
+Set-Content -Path $noticePath -Value $notice -Encoding UTF8
+
+Write-Host 'Validando os executáveis instalados no caminho esperado pelo Tauri...'
+& $ffmpegPath -hide_banner -version | Select-Object -First 1
+if ($LASTEXITCODE -ne 0) { throw 'ffmpeg.exe foi copiado, mas não iniciou corretamente.' }
+& $ffprobePath -hide_banner -version | Select-Object -First 1
+if ($LASTEXITCODE -ne 0) { throw 'ffprobe.exe foi copiado, mas não iniciou corretamente.' }
+
+Write-Host 'FFmpeg preparado com sucesso. Arquivos exigidos pelo Tauri:'
+Get-Item $ffmpegPath, $ffprobePath, $noticePath | Select-Object FullName, Length

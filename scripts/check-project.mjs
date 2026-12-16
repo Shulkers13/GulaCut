@@ -54,6 +54,7 @@ for (const file of [
   "src-tauri/src/project_bundle.rs",
   "src-tauri/resources/README.txt",
   "scripts/download-ffmpeg.ps1",
+  "scripts/run-tauri.mjs",
   "scripts/test-ffmpeg.ps1",
   ".github/workflows/build-windows.yml",
 ]) requireFile(file);
@@ -63,7 +64,10 @@ for (const dir of ["src", "src-tauri/icons", ".github/workflows"]) requireDir(di
 if (pkg && lock) {
   if (pkg.name !== lock.name) errors.push("package.json e package-lock.json têm nomes diferentes.");
   if (pkg.version !== lock.version) errors.push("package.json e package-lock.json têm versões diferentes.");
+  if (!pkg.scripts?.tauri) errors.push("Script npm tauri não configurado.");
+  if (pkg.scripts?.tauri !== "node scripts/run-tauri.mjs") errors.push("O comando tauri precisa passar pelo preflight que prepara o FFmpeg.");
   if (!pkg.scripts?.["tauri:build"]) errors.push("Script npm tauri:build não configurado.");
+  if (!pkg.scripts?.["setup:ffmpeg"]) errors.push("Script npm setup:ffmpeg não configurado.");
   if (!pkg.scripts?.validate) errors.push("Script npm validate não configurado.");
   if (JSON.stringify(pkg.dependencies ?? {}) !== JSON.stringify(lock.packages[""]?.dependencies ?? {})) {
     errors.push("As dependências de package.json e package-lock.json não correspondem.");
@@ -88,6 +92,11 @@ if (tauri) {
   if (!frontendDist.startsWith(root + path.sep)) errors.push("frontendDist precisa apontar para uma pasta dentro do projeto.");
   for (const icon of tauri.bundle?.icon ?? []) requireFile(path.join("src-tauri", icon));
 }
+
+const workflow = fs.readFileSync(path.join(root, ".github/workflows/build-windows.yml"), "utf8");
+if (!workflow.includes("npm run setup:ffmpeg")) errors.push("O workflow precisa preparar o FFmpeg antes de chamar o Tauri.");
+if (!workflow.includes("npm run tauri:build")) errors.push("O workflow precisa usar o script de build com preflight do Tauri.");
+if (workflow.indexOf("npm run setup:ffmpeg") > workflow.indexOf("npm run tauri:build")) errors.push("O FFmpeg precisa ser preparado antes do build do Tauri.");
 
 const cargo = fs.readFileSync(path.join(root, "src-tauri/Cargo.toml"), "utf8");
 const cargoName = cargo.match(/^name\s*=\s*"([^"]+)"/m)?.[1];
