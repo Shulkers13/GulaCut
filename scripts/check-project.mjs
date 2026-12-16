@@ -93,10 +93,19 @@ if (tauri) {
   for (const icon of tauri.bundle?.icon ?? []) requireFile(path.join("src-tauri", icon));
 }
 
+const ffmpegDownloader = fs.readFileSync(path.join(root, "scripts/download-ffmpeg.ps1"), "utf8");
+if (/^\s*Get-FileHash\b/m.test(ffmpegDownloader)) errors.push("O download do FFmpeg não pode depender do cmdlet Get-FileHash; use SHA-256 via .NET.");
+if (!ffmpegDownloader.includes("ComputeHash")) errors.push("O download do FFmpeg precisa verificar SHA-256 via System.Security.Cryptography.");
+if (!ffmpegDownloader.includes("System.IO.Compression.ZipFile")) errors.push("A extração do FFmpeg precisa usar a API ZIP do .NET.");
+if (/^\s*Expand-Archive\b/m.test(ffmpegDownloader) || /^\s*Get-ChildItem\b.*-File/m.test(ffmpegDownloader)) errors.push("O download do FFmpeg ainda depende de cmdlets PowerShell desnecessários/variáveis por versão.");
+if (ffmpegDownloader.includes("$ffmpeg.FullName") || ffmpegDownloader.includes("$ffprobe.FullName")) errors.push("Os caminhos FFmpeg enumerados via .NET são strings e não podem usar a propriedade .FullName.");
+if (!ffmpegDownloader.includes("Copy-Item -LiteralPath $ffmpeg -Destination $ffmpegPath") || !ffmpegDownloader.includes("Copy-Item -LiteralPath $ffprobe -Destination $ffprobePath")) errors.push("O downloader precisa copiar os binários FFmpeg/FFprobe encontrados pelo .NET.");
+
 const workflow = fs.readFileSync(path.join(root, ".github/workflows/build-windows.yml"), "utf8");
 if (!workflow.includes("npm run setup:ffmpeg")) errors.push("O workflow precisa preparar o FFmpeg antes de chamar o Tauri.");
 if (!workflow.includes("npm run tauri:build")) errors.push("O workflow precisa usar o script de build com preflight do Tauri.");
 if (workflow.indexOf("npm run setup:ffmpeg") > workflow.indexOf("npm run tauri:build")) errors.push("O FFmpeg precisa ser preparado antes do build do Tauri.");
+if (workflow.indexOf("npm run build") < 0 || workflow.indexOf("npm run build") > workflow.indexOf("cargo test --manifest-path src-tauri/Cargo.toml")) errors.push("O frontend precisa ser compilado antes dos testes/build do backend Tauri.");
 
 const cargo = fs.readFileSync(path.join(root, "src-tauri/Cargo.toml"), "utf8");
 const cargoName = cargo.match(/^name\s*=\s*"([^"]+)"/m)?.[1];

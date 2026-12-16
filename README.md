@@ -59,7 +59,7 @@ O instalador NSIS estará em `src-tauri/target/release/bundle/nsis/`. O workflow
 4. Ao terminar com sucesso, baixe `Gula-Cut-Windows-x64` em Artifacts.
 5. Para publicar uma Release, crie e envie uma tag, por exemplo `v0.1.1`.
 
-O workflow executa `npm run setup:ffmpeg` e verifica explicitamente os três arquivos em `src-tauri/resources/` antes de chamar o Tauri. O próprio comando `npm run tauri:build` também passa por `scripts/run-tauri.mjs`, que detecta a ausência dos binários, executa o download no Windows e interrompe o build com uma mensagem clara se eles continuarem ausentes. Os binários não precisam ser adicionados manualmente ao Git. Antes de compilar, o CI cria um vídeo de teste, codifica MP4 com áudio e verifica o resultado com FFprobe. A compilação real do Windows e os testes Rust são executados pelo GitHub Actions após o push.
+O workflow executa `npm run setup:ffmpeg` e verifica explicitamente os três arquivos em `src-tauri/resources/` antes de chamar o Tauri. O instalador do FFmpeg verifica SHA-256 usando `System.Security.Cryptography` do .NET (sem depender do cmdlet `Get-FileHash`) e extrai o ZIP usando `System.IO.Compression.ZipFile` (sem depender dos cmdlets `Expand-Archive` ou `Get-ChildItem -File`). O próprio comando `npm run tauri:build` também passa por `scripts/run-tauri.mjs`, que detecta a ausência dos binários, executa o download no Windows e interrompe o build com uma mensagem clara se eles continuarem ausentes. Os binários não precisam ser adicionados manualmente ao Git. Antes de compilar, o CI cria um vídeo de teste, codifica MP4 com áudio e verifica o resultado com FFprobe. A compilação real do Windows e os testes Rust são executados pelo GitHub Actions após o push.
 
 ## Projetos
 
@@ -69,3 +69,10 @@ O workflow executa `npm run setup:ffmpeg` e verifica explicitamente os três arq
 ## FFmpeg e licenças
 
 Os binários são baixados do projeto [FFmpeg-Builds/FFmpeg-Builds](https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases) no momento do build. Consulte o aviso incluído no instalador e a documentação de licença em https://ffmpeg.org/legal.html antes de redistribuir builds modificados.
+
+
+## Diagnóstico desta atualização do build
+
+Esta atualização remove o uso do cmdlet `Get-FileHash` do PowerShell. O cálculo SHA-256 agora é feito diretamente com `System.Security.Cryptography.SHA256`, e a extração do ZIP é feita com `System.IO.Compression.ZipFile`. Isso evita depender de cmdlets que podem faltar em algumas versões/instalações do PowerShell. A localização dos executáveis extraídos também é tratada como caminho de texto retornado pela API .NET, antes de copiá-los para `src-tauri/resources/`.
+
+Se o log do GitHub ainda mostrar `Get-FileHash`, o workflow está executando um commit antigo: confirme que o novo `scripts/download-ffmpeg.ps1` foi enviado ao repositório e execute novamente o workflow no commit mais recente.

@@ -1,4 +1,22 @@
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+
+# Calculate SHA-256 with the .NET cryptography API for compatibility across PowerShell editions.
+function Get-Sha256Hex {
+    param([Parameter(Mandatory = $true)][string]$Path)
+
+    $sha256 = [System.Security.Cryptography.SHA256]::Create()
+    $stream = $null
+    try {
+        $stream = [System.IO.File]::OpenRead($Path)
+        $hashBytes = $sha256.ComputeHash($stream)
+        return ([System.BitConverter]::ToString($hashBytes)).Replace('-', '').ToLowerInvariant()
+    }
+    finally {
+        if ($null -ne $stream) { $stream.Dispose() }
+        if ($null -ne $sha256) { $sha256.Dispose() }
+    }
+}
 
 # Resolve paths from this script, never from the caller's current directory.
 $repoRoot = Split-Path -Parent $PSScriptRoot
@@ -41,7 +59,6 @@ if (-not $asset) {
 }
 $checksumsAsset = $release.assets | Where-Object { $_.name -eq 'checksums.sha256' } | Select-Object -First 1
 if (-not $asset) { throw 'O release latest não contém um pacote Windows x64 LGPL estático.' }
-if (-not $checksumsAsset) { throw 'O release não publicou checksums.sha256; não será usado um binário sem validação SHA-256.' }
 
 $tempBase = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { $env:TEMP }
 if (-not $tempBase) { $tempBase = [System.IO.Path]::GetTempPath() }
@@ -53,18 +70,29 @@ $checksumPath = Join-Path $tempRoot 'checksums.sha256'
 
 Write-Host "Baixando $($asset.name)"
 Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $archivePath -Headers $headers
-Invoke-WebRequest -Uri $checksumsAsset.browser_download_url -OutFile $checksumPath -Headers $headers
 
-$checksumLine = Get-Content $checksumPath | Where-Object {
-    $_ -match [regex]::Escape($asset.name)
-} | Select-Object -First 1
-if (-not $checksumLine) {
-    throw "Não foi encontrado o SHA-256 de $($asset.name) em checksums.sha256."
+# GitHub's release API may expose a digest directly. Prefer it; otherwise read
+# the release checksum file. A missing checksum is treated as a hard failure.
+$expectedHash = $null
+if ($asset.digest -and $asset.digest -match '^sha256:([A-Fa-f0-9]{64})$') {
+    $expectedHash = $Matches[1].ToLowerInvariant()
 }
-$checksumMatch = [regex]::Match($checksumLine, '^\s*([A-Fa-f0-9]{64})\s+\*?')
-if (-not $checksumMatch.Success) { throw "Checksum inválido para $($asset.name): $checksumLine" }
-$expectedHash = $checksumMatch.Groups[1].Value.ToLowerInvariant()
-$actualHash = (Get-FileHash -Path $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
+if (-not $expectedHash) {
+    if (-not $checksumsAsset) {
+        throw 'O release não publicou digest SHA-256 nem checksums.sha256; download sem validação não será aceito.'
+    }
+    Invoke-WebRequest -Uri $checksumsAsset.browser_download_url -OutFile $checksumPath -Headers $headers
+    $checksumLine = Get-Content -LiteralPath $checksumPath | Where-Object {
+        $_.Contains($asset.name)
+    } | Select-Object -First 1
+    if (-not $checksumLine) {
+        throw "Não foi encontrado o SHA-256 de $($asset.name) em checksums.sha256."
+    }
+    $checksumMatch = [regex]::Match($checksumLine, '^\s*([A-Fa-f0-9]{64})\s+\*?')
+    if (-not $checksumMatch.Success) { throw "Checksum inválido para $($asset.name): $checksumLine" }
+    $expectedHash = $checksumMatch.Groups[1].Value.ToLowerInvariant()
+}
+$actualHash = Get-Sha256Hex -Path $archivePath
 if ($actualHash -ne $expectedHash) {
     throw "Falha na verificação SHA-256 do FFmpeg. Esperado: $expectedHash; recebido: $actualHash"
 }
@@ -72,18 +100,27 @@ Write-Host "SHA-256 validado: $actualHash"
 
 if (Test-Path $extractPath) { Remove-Item $extractPath -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $extractPath | Out-Null
-Expand-Archive -Path $archivePath -DestinationPath $extractPath -Force
 
-$ffmpeg = Get-ChildItem -Path $extractPath -Recurse -File -Filter 'ffmpeg.exe' |
-    Where-Object { $_.Directory.Name -ieq 'bin' } | Select-Object -First 1
-$ffprobe = Get-ChildItem -Path $extractPath -Recurse -File -Filter 'ffprobe.exe' |
-    Where-Object { $_.Directory.Name -ieq 'bin' } | Select-Object -First 1
+# Use the .NET ZIP and directory APIs to avoid dependencies on optional PowerShell modules.
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[System.IO.Compression.ZipFile]::ExtractToDirectory($archivePath, $extractPath)
+
+$ffmpeg = $null
+$ffprobe = $null
+$ffmpegCandidates = [System.IO.Directory]::GetFiles($extractPath, 'ffmpeg.exe', [System.IO.SearchOption]::AllDirectories)
+$ffprobeCandidates = [System.IO.Directory]::GetFiles($extractPath, 'ffprobe.exe', [System.IO.SearchOption]::AllDirectories)
+foreach ($candidate in $ffmpegCandidates) {
+    if ((Split-Path -Leaf (Split-Path -Parent $candidate)) -ieq 'bin') { $ffmpeg = $candidate; break }
+}
+foreach ($candidate in $ffprobeCandidates) {
+    if ((Split-Path -Leaf (Split-Path -Parent $candidate)) -ieq 'bin') { $ffprobe = $candidate; break }
+}
 if (-not $ffmpeg -or -not $ffprobe) {
     throw "O ZIP baixado não contém bin\ffmpeg.exe e bin\ffprobe.exe. Pasta extraída: $extractPath"
 }
 
-Copy-Item -LiteralPath $ffmpeg.FullName -Destination $ffmpegPath -Force
-Copy-Item -LiteralPath $ffprobe.FullName -Destination $ffprobePath -Force
+Copy-Item -LiteralPath $ffmpeg -Destination $ffmpegPath -Force
+Copy-Item -LiteralPath $ffprobe -Destination $ffprobePath -Force
 
 foreach ($path in @($ffmpegPath, $ffprobePath)) {
     if (-not (Test-Path $path)) { throw "O binário não foi copiado para o caminho exigido pelo Tauri: $path" }
