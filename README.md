@@ -30,14 +30,23 @@ npm run setup:ffmpeg
 npm run tauri:dev
 ```
 
-Para gerar o instalador localmente:
+Para gerar o instalador localmente (as duas formas abaixo são aceitas):
+
+```powershell
+# Forma recomendada
+npm run tauri:build
+
+# Ou, compatível com o comando `npm run tauri build`
+npm run tauri build
+```
+
+Validações adicionais antes do build:
 
 ```powershell
 npm run validate
 npx tsc --noEmit
 cargo fmt --manifest-path src-tauri/Cargo.toml --all
 cargo test --manifest-path src-tauri/Cargo.toml
-npm run tauri:build
 ```
 
 O instalador NSIS estará em `src-tauri/target/release/bundle/nsis/`. O workflow do GitHub também verifica se o executável, o instalador e os binários FFmpeg foram realmente produzidos.

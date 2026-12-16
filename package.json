@@ -8,9 +8,10 @@
     "build": "vite build",
     "preview": "vite preview",
     "validate": "node scripts/check-project.mjs",
-    "tauri:dev": "npx --yes @tauri-apps/cli@2.13.1 dev",
-    "tauri:build": "npx --yes @tauri-apps/cli@2.13.1 build",
-    "setup:ffmpeg": "powershell -ExecutionPolicy Bypass -File scripts/download-ffmpeg.ps1"
+    "tauri:dev": "npm run tauri -- dev",
+    "tauri:build": "npm run tauri -- build",
+    "setup:ffmpeg": "powershell -ExecutionPolicy Bypass -File scripts/download-ffmpeg.ps1",
+    "tauri": "npx --yes @tauri-apps/cli@2.13.1"
   },
   "dependencies": {
     "clsx": "2.1.1",
